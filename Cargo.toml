@@ -1,0 +1,20 @@
+[package]
+name = "sneak_miner"
+version = "1.5.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Sneak Miner: break a block while sneaking and up to 63 more of the same block around it go too."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+horizon-mod-sdk = { git = "https://github.com/WandersTest3/Pojarush_Test3" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+[workspace]

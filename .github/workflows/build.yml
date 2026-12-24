@@ -1,0 +1,49 @@
+name: Build mod
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache the Pojarush mod tool
+        id: tool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo-tool
+          key: pojarush-mod-tool-${{ runner.os }}-v1
+
+      - name: Install the Pojarush mod tool
+        if: steps.tool.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/WandersTest3/Pojarush_Test3 cargo-horizon-mod --root ~/.cargo-tool
+
+      - name: Build, test and check
+        run: |
+          export PATH="$HOME/.cargo-tool/bin:$PATH"
+          cargo horizon-mod build
+          for mod in target/horizon-mod/*.hmod; do cargo horizon-mod check "$mod"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod
+          path: target/horizon-mod/*.hmod
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" target/horizon-mod/*.hmod --clobber

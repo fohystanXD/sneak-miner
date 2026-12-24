@@ -1,7 +1,5 @@
-use horizon_mod_sdk::server::{
-    Argument, Args, BlockPos, Player, Registration, ServerMod, players, server_commands, world,
-};
-use std::collections::{HashMap, HashSet, VecDeque};
+use horizon_mod_sdk::server::{BlockPos, Player, Registration, ServerMod, players, server_commands, world};
+use std::collections::{HashSet, VecDeque};
 
 /// Extra blocks the Excavator takes of the block you broke.
 const MAX_EXTRA: usize = 63;
@@ -11,25 +9,12 @@ const MAX_VEIN: usize = 64;
 const MAX_TREE: usize = 400;
 /// Operator level the commands run at.
 const OP: u8 = 2;
-/// Commands sent each tick from the queue (a hook may send 64, the scoreboard uses a few).
+/// Commands sent each tick from the queue (a hook may send 64).
 const PER_TICK: usize = 50;
 /// Commands waiting: more than this and new ones are dropped.
 const MAX_QUEUE: usize = 8000;
 /// The name the Excavator tool must have (rename it at an anvil). Exactly as written.
 const NAME: &str = "EXCAVATOR";
-
-/// Sneak time of each player (the game counts it), the value last tick, and the change this tick.
-const SETUP: [&str; 3] = [
-    "scoreboard objectives add pr_sn minecraft.custom:minecraft.sneak_time",
-    "scoreboard objectives add pr_sp dummy",
-    "scoreboard objectives add pr_sd dummy",
-];
-/// Every tick: pr_sd is how much sneak time was added since the last tick (1 while sneaking).
-const EACH_TICK: [&str; 3] = [
-    "execute as @a run scoreboard players operation @s pr_sd = @s pr_sn",
-    "execute as @a run scoreboard players operation @s pr_sd -= @s pr_sp",
-    "execute as @a run scoreboard players operation @s pr_sp = @s pr_sn",
-];
 
 type P = [i32; 3];
 
@@ -191,40 +176,9 @@ fn vein(get: &dyn Fn(P) -> Option<String>, start: P, base: &str) -> Vec<P> {
     )
 }
 
-/// What a player must do for the Excavator's extra blocks to break.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mode {
-    /// Hold a tool named `NAME`.
-    Name,
-    /// Hold a tool named `NAME` and sneak.
-    Sneak,
-    /// Hold the right tool: no name, no sneaking. For testing.
-    Always,
-}
-
-impl Mode {
-    fn word(self) -> &'static str {
-        match self {
-            Mode::Name => "name",
-            Mode::Sneak => "sneak",
-            Mode::Always => "always",
-        }
-    }
-    fn parse(text: &str) -> Option<Mode> {
-        [Mode::Name, Mode::Sneak, Mode::Always].into_iter().find(|m| m.word() == text)
-    }
-}
-
-/// The part of a command that says when it may run, for a tool class.
-fn condition(mode: Mode, class: Class) -> String {
-    let tool = class.tool();
-    match mode {
-        Mode::Name => format!("if items entity @s weapon.mainhand {tool}[minecraft:custom_name=\"{NAME}\"]"),
-        Mode::Sneak => format!(
-            "if score @s pr_sd matches 1.. if items entity @s weapon.mainhand {tool}[minecraft:custom_name=\"{NAME}\"]"
-        ),
-        Mode::Always => format!("if items entity @s weapon.mainhand {tool}"),
-    }
+/// What the Excavator's commands ask for: a tool of the right kind, renamed `NAME`.
+fn excavator_condition(class: Class) -> String {
+    format!("if items entity @s weapon.mainhand {}[minecraft:custom_name=\"{NAME}\"]", class.tool())
 }
 
 /// The commands that break the blocks `cells` with the right tool, and drop everything they give
@@ -240,58 +194,17 @@ fn breaking(when: &str, cells: &[P], at: P) -> Vec<String> {
     lines
 }
 
-#[derive(Clone)]
-struct Config {
-    /// The Excavator.
-    excavator: bool,
-    vein: bool,
-    trees: bool,
-    mode: Mode,
-    /// What the last break did, for `/sneakminer status`.
-    last: String,
-}
-
-impl Config {
-    fn new() -> Self {
-        Config { excavator: true, vein: true, trees: true, mode: Mode::Name, last: "no block broken yet".into() }
-    }
-}
-
-fn word(on: bool) -> &'static str {
-    if on { "on" } else { "off" }
-}
-
 struct SneakMiner {
-    ready: bool,
-    players: HashMap<String, Config>,
     /// Commands waiting to be sent, with the player they run as.
     queue: VecDeque<(String, String)>,
 }
 
 impl ServerMod for SneakMiner {
     fn init() -> Result<(Self, Registration), String> {
-        let command = Registration::new().command_with(
-            "sneakminer",
-            [Argument::word("action").optional(), Argument::word("value").optional()],
-        );
-        Ok((
-            SneakMiner { ready: false, players: HashMap::new(), queue: VecDeque::new() },
-            command.on_tick().on_blocks(),
-        ))
+        Ok((SneakMiner { queue: VecDeque::new() }, Registration::new().on_tick().on_blocks()))
     }
 
     fn tick(&mut self, _tick: u64) {
-        if !self.ready {
-            // The objectives may already exist (the world was used before): that error does not matter.
-            for line in SETUP {
-                let _ = server_commands::run(line, None, OP);
-            }
-        }
-        // The commands need a player online, so this fails until one joins; then it keeps working.
-        self.ready = server_commands::run(EACH_TICK[0], None, OP).is_ok();
-        for line in &EACH_TICK[1..] {
-            let _ = server_commands::run(line, None, OP);
-        }
         for _ in 0..PER_TICK {
             let Some((player, line)) = self.queue.pop_front() else {
                 break;
@@ -300,89 +213,31 @@ impl ServerMod for SneakMiner {
         }
     }
 
-    fn command(&mut self, player: &Player, _name: &str, args: &Args) -> Result<Option<String>, String> {
-        let ready = self.ready;
-        let cfg = self.players.entry(player.id.clone()).or_insert_with(Config::new);
-        match args.string("action").unwrap_or("") {
-            "vein" => {
-                cfg.vein = !cfg.vein;
-                Ok(Some(format!("Vein miner: {}", word(cfg.vein))))
-            }
-            "trees" => {
-                cfg.trees = !cfg.trees;
-                Ok(Some(format!("Tree felling: {}", word(cfg.trees))))
-            }
-            "mode" => match args.string("value").and_then(Mode::parse) {
-                Some(mode) => {
-                    cfg.mode = mode;
-                    Ok(Some(format!("Excavator mode: {}", mode.word())))
-                }
-                None => Err("Modes: name (a tool named EXCAVATOR), sneak (named tool and sneaking), always (any right tool)".into()),
-            },
-            "status" => Ok(Some(format!(
-                "Excavator {} (mode {}), vein miner {}, tree felling {}, sneak check {}. Last break: {}",
-                word(cfg.excavator),
-                cfg.mode.word(),
-                word(cfg.vein),
-                word(cfg.trees),
-                if ready { "ready" } else { "not ready" },
-                cfg.last
-            ))),
-            _ => {
-                cfg.excavator = !cfg.excavator;
-                Ok(Some(format!("Excavator: {}", word(cfg.excavator))))
-            }
-        }
-    }
-
     fn block_broken(&mut self, player: &Player, pos: BlockPos, state: &str) {
-        let ready = self.ready;
-        let cfg = self.players.entry(player.id.clone()).or_insert_with(Config::new);
         if player.game_mode == players::GameMode::Creative || player.game_mode == players::GameMode::Spectator {
-            cfg.last = "ignored, creative or spectator mode".into();
             return;
         }
         let id = block_id(state);
         let dimension = &player.dimension;
         let get = |p: P| world::get_block(dimension, p[0], p[1], p[2]);
         let start = [pos.x, pos.y, pos.z];
-        let family = family(id);
 
-        // Trees and veins need no name: only the right tool in hand.
-        let (cells, when, what) = match &family {
-            Some((Kind::Log, base)) if cfg.trees => {
-                let logs = tree(&get, start, base);
-                (logs, "if items entity @s weapon.mainhand #minecraft:axes".to_string(), "tree")
-            }
-            Some((Kind::Ore, base)) if cfg.vein => {
-                let ore = vein(&get, start, base);
-                (ore, "if items entity @s weapon.mainhand #minecraft:pickaxes".to_string(), "vein")
-            }
-            _ => {
-                if !cfg.excavator {
-                    cfg.last = "ignored, the Excavator is off".into();
-                    return;
-                }
-                if cfg.mode == Mode::Sneak && !ready {
-                    cfg.last = "ignored, the sneak check is not ready (try mode name)".into();
-                    return;
-                }
+        // Trees and veins need no name: only the right tool in hand. Everything else needs the
+        // Excavator: a tool of the right kind renamed EXCAVATOR.
+        let (cells, when) = match family(id) {
+            Some((Kind::Log, base)) => (tree(&get, start, &base), "if items entity @s weapon.mainhand #minecraft:axes".to_string()),
+            Some((Kind::Ore, base)) => (vein(&get, start, &base), "if items entity @s weapon.mainhand #minecraft:pickaxes".to_string()),
+            None => {
                 let Some(class) = class_of(id) else {
-                    cfg.last = format!("ignored, {id} is not a block this mod handles");
                     return;
                 };
                 let same = grow(&get, start, MAX_EXTRA, [8, 8, 8], 1500, &|b| b == id, &mut |_| {});
-                (same, condition(cfg.mode, class), "excavator")
+                (same, excavator_condition(class))
             }
         };
-        let lines = breaking(&when, &cells, start);
         let room = MAX_QUEUE.saturating_sub(self.queue.len());
-        let queued = lines.len().min(room);
-        for line in lines.into_iter().take(room) {
+        for line in breaking(&when, &cells, start).into_iter().take(room) {
             self.queue.push_back((player.id.clone(), line));
-        }
-        if let Some(cfg) = self.players.get_mut(&player.id) {
-            cfg.last = format!("{what} of {id}: {} blocks, {queued} commands queued", cells.len());
         }
     }
 }
@@ -392,6 +247,7 @@ horizon_mod_sdk::export_server_mod!(SneakMiner);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     fn world(blocks: &[(P, &str)]) -> impl Fn(P) -> Option<String> {
         let map: HashMap<P, String> = blocks.iter().map(|(p, s)| (*p, s.to_string())).collect();
@@ -461,14 +317,10 @@ mod tests {
     }
 
     #[test]
-    fn each_mode_asks_for_the_right_things() {
-        let name = condition(Mode::Name, Class::Pickaxe);
-        assert!(name.contains("#minecraft:pickaxes[minecraft:custom_name=\"EXCAVATOR\"]"));
-        assert!(!name.contains("pr_sd"));
-        assert!(condition(Mode::Sneak, Class::Axe).contains("pr_sd matches 1.."));
-        let always = condition(Mode::Always, Class::Shovel);
-        assert!(!always.contains("custom_name") && !always.contains("pr_sd"));
-        assert_eq!(Mode::parse("sneak"), Some(Mode::Sneak));
+    fn the_excavator_needs_its_name() {
+        let c = excavator_condition(Class::Pickaxe);
+        assert!(c.contains("#minecraft:pickaxes[minecraft:custom_name=\"EXCAVATOR\"]"));
+        assert!(excavator_condition(Class::Shovel).contains("#minecraft:shovels"));
     }
 
     #[test]

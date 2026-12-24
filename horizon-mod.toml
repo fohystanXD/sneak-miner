@@ -1,7 +1,7 @@
 id = "sneak_miner"
 name = "Sneak Miner"
-version = "1.5.0"
-description = "Three things in one. Vein miner: break an ore with any pickaxe and the whole vein goes with it. Tree felling: break a log of a tree that grew by itself with any axe and the whole tree comes down, however tall. Excavator: a tool renamed EXCAVATOR (and sneaking, if you choose) also breaks up to 63 more blocks of the same kind around the one you broke. /sneakminer turns the Excavator off or on; /sneakminer vein, /sneakminer trees, /sneakminer mode name|sneak|always and /sneakminer status."
+version = "2.0.0"
+description = "Three things, no commands. Vein miner: break an ore with any pickaxe and the whole vein goes with it. Tree felling: break a log of a tree that grew by itself with any axe and the whole tree comes down, however tall. Excavator: a tool renamed EXCAVATOR also breaks up to 63 more blocks of the same kind around the one you broke. Everything the extra blocks drop lands on the block you broke."
 authors = ["fohystanXD"]
 api = "0.3"
 side = "server"
